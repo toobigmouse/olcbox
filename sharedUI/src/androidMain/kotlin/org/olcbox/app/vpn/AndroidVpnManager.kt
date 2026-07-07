@@ -341,7 +341,7 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
             )
             putStringArrayListExtra(
                 OlcboxVpnActions.EXTRA_SPLIT_TUNNEL_BYPASS_APPS,
-                ArrayList(_splitTunnelSettings.value.bypassApps)
+                ArrayList(_splitTunnelSettings.value.bypassPackages)
             )
             putExtra(OlcboxVpnActions.EXTRA_FILTER_ENABLED, _filterSettings.value.enabled)
             putStringArrayListExtra(

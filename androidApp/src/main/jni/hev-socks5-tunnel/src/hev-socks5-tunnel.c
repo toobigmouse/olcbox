@@ -175,7 +175,7 @@ tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
     if (!run)
         return ERR_RST;
 
-    dest_ip = ntohl (pcb->local_ip.addr);
+    dest_ip = ntohl (pcb->local_ip.u_addr.ip4.addr);
     if (hev_filter_check_ip (dest_ip)) {
         return ERR_RST;
     }
