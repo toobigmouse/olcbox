@@ -12,4 +12,7 @@ object OlcboxVpnActions {
     const val EXTRA_SPLIT_TUNNEL_MODE = "org.olcbox.app.vpn.service.OlcboxVpnService.SPLIT_TUNNEL_MODE"
     const val EXTRA_SPLIT_TUNNEL_PROXY_APPS = "org.olcbox.app.vpn.service.OlcboxVpnService.SPLIT_TUNNEL_PROXY_APPS"
     const val EXTRA_SPLIT_TUNNEL_BYPASS_APPS = "org.olcbox.app.vpn.service.OlcboxVpnService.SPLIT_TUNNEL_BYPASS_APPS"
+    const val EXTRA_FILTER_ENABLED = "org.olcbox.app.vpn.service.OlcboxVpnService.FILTER_ENABLED"
+    const val EXTRA_FILTER_BLOCKED_DOMAINS = "org.olcbox.app.vpn.service.OlcboxVpnService.FILTER_BLOCKED_DOMAINS"
+    const val EXTRA_FILTER_BLOCKED_CIDRS = "org.olcbox.app.vpn.service.OlcboxVpnService.FILTER_BLOCKED_CIDRS"
 }

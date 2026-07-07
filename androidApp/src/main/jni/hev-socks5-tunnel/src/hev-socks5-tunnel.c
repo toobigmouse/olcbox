@@ -29,6 +29,7 @@
 
 #include "hev-exec.h"
 #include "hev-config.h"
+#include "hev-filter.h"
 #include "hev-logger.h"
 #include "hev-tunnel.h"
 #include "hev-compiler.h"
@@ -166,12 +167,18 @@ tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
     HevListNode *node;
     int stack_size;
     HevTask *task;
+    uint32_t dest_ip;
 
     if (err != ERR_OK)
         return err;
 
     if (!run)
         return ERR_RST;
+
+    dest_ip = ntohl (pcb->local_ip.addr);
+    if (hev_filter_check_ip (dest_ip)) {
+        return ERR_RST;
+    }
 
     tcp = hev_socks5_session_tcp_new (pcb, &mutex);
     if (!tcp)
@@ -236,6 +243,15 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
     if (!run) {
         udp_remove (pcb);
         return;
+    }
+
+    if (addr->type == IPADDR_TYPE_V4) {
+        uint32_t dest_ip = ntohl (ip_2_ip4 (addr)->addr);
+        if (hev_filter_check_ip (dest_ip)) {
+            pbuf_free (p);
+            udp_remove (pcb);
+            return;
+        }
     }
 
     dns = hev_mapped_dns_get ();
@@ -638,6 +654,10 @@ hev_socks5_tunnel_init (int tun_fd)
     if (res < 0)
         goto exit;
 
+    res = hev_filter_init_from_config ();
+    if (res < 0)
+        goto exit;
+
     signal (SIGPIPE, SIG_IGN);
 
     hev_task_mutex_init (&mutex);
@@ -654,6 +674,7 @@ hev_socks5_tunnel_fini (void)
 {
     LOG_D ("socks5 tunnel fini");
 
+    hev_filter_destroy ();
     mapped_dns_fini ();
     lwip_timer_task_fini ();
     lwip_io_task_fini ();

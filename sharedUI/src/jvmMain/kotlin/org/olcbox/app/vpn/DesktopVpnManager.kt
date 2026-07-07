@@ -64,6 +64,11 @@ class DesktopVpnManager private constructor(
     private val _socksProxySettings = MutableStateFlow(DesktopSocksProxySettings())
     val socksProxySettings: StateFlow<DesktopSocksProxySettings> = _socksProxySettings.asStateFlow()
 
+    private val _filterSettings = MutableStateFlow(DesktopFilterSettings())
+    val filterSettings: StateFlow<DesktopFilterSettings> = _filterSettings.asStateFlow()
+
+    private val filterStore = JvmDesktopFilterSettingsStore()
+
     private var operationJob: Job? = null
     private var logJob: Job? = null
     private var tunLogJob: Job? = null
@@ -75,6 +80,12 @@ class DesktopVpnManager private constructor(
     private var generation = 0L
     private val linuxTunController = LinuxTunController(::addLog)
     private val windowsTunController = WindowsTunController(::addLog)
+
+    init {
+        scope.launch {
+            _filterSettings.value = filterStore.load()
+        }
+    }
 
     override fun needsPermission(): Boolean = false
 
@@ -167,6 +178,39 @@ class DesktopVpnManager private constructor(
             socksUsername = normalized.username,
             socksPassword = normalized.password
         )
+    }
+
+    fun setFilterEnabled(enabled: Boolean) {
+        _filterSettings.value = _filterSettings.value.copy(enabled = enabled)
+        scope.launch { filterStore.save(_filterSettings.value) }
+    }
+
+    fun addBlockedDomain(domain: String) {
+        _filterSettings.value = _filterSettings.value.copy(
+            blockedDomains = _filterSettings.value.blockedDomains + domain
+        )
+        scope.launch { filterStore.save(_filterSettings.value) }
+    }
+
+    fun removeBlockedDomain(domain: String) {
+        _filterSettings.value = _filterSettings.value.copy(
+            blockedDomains = _filterSettings.value.blockedDomains - domain
+        )
+        scope.launch { filterStore.save(_filterSettings.value) }
+    }
+
+    fun addBlockedCidr(cidr: String) {
+        _filterSettings.value = _filterSettings.value.copy(
+            blockedCidrs = _filterSettings.value.blockedCidrs + cidr
+        )
+        scope.launch { filterStore.save(_filterSettings.value) }
+    }
+
+    fun removeBlockedCidr(cidr: String) {
+        _filterSettings.value = _filterSettings.value.copy(
+            blockedCidrs = _filterSettings.value.blockedCidrs - cidr
+        )
+        scope.launch { filterStore.save(_filterSettings.value) }
     }
 
     fun close() {
@@ -267,7 +311,15 @@ class DesktopVpnManager private constructor(
 
     private suspend fun startLinuxTun(socksPort: Int, requestGeneration: Long) {
         val hevBinary = DesktopNativeAssets.resolveHevSocks5TunnelBinary()
-        tunProcess = linuxTunController.start(hevBinary, socksPort)
+        val filterSettings = _filterSettings.value
+        val filterDomains = if (filterSettings.enabled) filterSettings.blockedDomains else emptySet()
+        val filterCidrs = if (filterSettings.enabled) filterSettings.blockedCidrs else emptySet()
+        tunProcess = linuxTunController.start(
+            hevBinary = hevBinary,
+            socksPort = socksPort,
+            filterBlockedDomains = filterDomains,
+            filterBlockedCidrs = filterCidrs
+        )
 
         if (requestGeneration != generation) {
             throw CancellationException("Desktop start superseded")

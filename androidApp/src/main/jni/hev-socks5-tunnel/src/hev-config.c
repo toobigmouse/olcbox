@@ -48,6 +48,68 @@ static int udp_read_write_timeout = 60000;
 static int limit_nofile = 65535;
 static int log_level = HEV_LOGGER_WARN;
 
+static char *filter_blocked_domains[4096];
+static int filter_blocked_domain_count;
+static char *filter_blocked_cidrs[4096];
+static int filter_blocked_cidr_count;
+
+static int
+hev_config_parse_filter (yaml_document_t *doc, yaml_node_t *base)
+{
+    yaml_node_pair_t *pair;
+
+    if (!base || YAML_MAPPING_NODE != base->type)
+        return -1;
+
+    filter_blocked_domain_count = 0;
+    filter_blocked_cidr_count = 0;
+
+    for (pair = base->data.mapping.pairs.start;
+         pair < base->data.mapping.pairs.top; pair++) {
+        yaml_node_t *node;
+        const char *key;
+
+        if (!pair->key || !pair->value)
+            break;
+
+        node = yaml_document_get_node (doc, pair->key);
+        if (!node || YAML_SCALAR_NODE != node->type)
+            break;
+        key = (const char *)node->data.scalar.value;
+
+        node = yaml_document_get_node (doc, pair->value);
+        if (!node)
+            break;
+
+        if (YAML_SEQUENCE_NODE == node->type) {
+            yaml_node_item_t *item;
+
+            for (item = node->data.sequence.items.start;
+                 item < node->data.sequence.items.top; item++) {
+                yaml_node_t *val;
+                const char *value;
+
+                val = yaml_document_get_node (doc, *item);
+                if (!val || YAML_SCALAR_NODE != val->type)
+                    break;
+                value = (const char *)val->data.scalar.value;
+
+                if (0 == strcmp (key, "blocked-domains")) {
+                    if (filter_blocked_domain_count < 4096)
+                        filter_blocked_domains[filter_blocked_domain_count++] =
+                            strdup (value);
+                } else if (0 == strcmp (key, "blocked-cidrs")) {
+                    if (filter_blocked_cidr_count < 4096)
+                        filter_blocked_cidrs[filter_blocked_cidr_count++] =
+                            strdup (value);
+                }
+            }
+        }
+    }
+
+    return 0;
+}
+
 static int
 hev_config_parse_tunnel_ipv4 (yaml_document_t *doc, yaml_node_t *base)
 {
@@ -424,6 +486,8 @@ hev_config_parse_doc (yaml_document_t *doc)
             res = hev_config_parse_mapdns (doc, node);
         else if (0 == strcmp (key, "misc"))
             res = hev_config_parse_misc (doc, node);
+        else if (0 == strcmp (key, "filter"))
+            res = hev_config_parse_filter (doc, node);
 
         if (res < 0)
             return -1;
@@ -679,4 +743,20 @@ int
 hev_config_get_misc_log_level (void)
 {
     return log_level;
+}
+
+const char **
+hev_config_get_filter_blocked_domains (int *count)
+{
+    if (count)
+        *count = filter_blocked_domain_count;
+    return filter_blocked_domain_count > 0 ? filter_blocked_domains : NULL;
+}
+
+const char **
+hev_config_get_filter_blocked_cidrs (int *count)
+{
+    if (count)
+        *count = filter_blocked_cidr_count;
+    return filter_blocked_cidr_count > 0 ? filter_blocked_cidrs : NULL;
 }

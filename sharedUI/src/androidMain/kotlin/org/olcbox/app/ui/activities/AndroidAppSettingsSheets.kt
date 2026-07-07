@@ -106,6 +106,7 @@ import org.olcbox.app.update.AppUpdateSettings
 import org.olcbox.app.ui.features.home.components.LogLines
 import org.olcbox.app.vpn.AndroidConnectionMode
 import org.olcbox.app.vpn.AndroidInstalledApp
+import org.olcbox.app.vpn.AndroidIpDnsFilterSettings
 import org.olcbox.app.vpn.AndroidSocksProxySettings
 import org.olcbox.app.vpn.AndroidSplitTunnelList
 import org.olcbox.app.vpn.AndroidSplitTunnelMode
@@ -120,6 +121,7 @@ internal fun AppSettingsSheet(
     selectedMode: AndroidConnectionMode,
     proxySettings: AndroidSocksProxySettings,
     splitTunnelSettings: AndroidSplitTunnelSettings,
+    filterSettings: AndroidIpDnsFilterSettings,
     installedApps: List<AndroidInstalledApp>,
     logs: List<String>,
     dynamicThemeEnabled: Boolean,
@@ -143,7 +145,12 @@ internal fun AppSettingsSheet(
     onProxyPasswordRegenerated: () -> Unit,
     onSplitTunnelModeSelected: (AndroidSplitTunnelMode) -> Unit,
     onSplitTunnelAppToggled: (AndroidSplitTunnelList, String) -> Unit,
-    onSplitTunnelAppsSelected: (AndroidSplitTunnelList, Set<String>) -> Unit
+    onSplitTunnelAppsSelected: (AndroidSplitTunnelList, Set<String>) -> Unit,
+    onFilterEnabledChanged: (Boolean) -> Unit,
+    onFilterDomainAdded: (String) -> Unit,
+    onFilterDomainRemoved: (String) -> Unit,
+    onFilterCidrAdded: (String) -> Unit,
+    onFilterCidrRemoved: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -167,9 +174,12 @@ internal fun AppSettingsSheet(
             }
 
             is AppSettingsRoute.AppList -> AppSettingsRoute.SplitTunneling
+            AppSettingsRoute.BlockedDomainsList,
+            AppSettingsRoute.BlockedCidrsList -> AppSettingsRoute.IpDnsFiltering
             AppSettingsRoute.ConnectionMode,
             AppSettingsRoute.SocksProxy,
-            AppSettingsRoute.SplitTunneling -> AppSettingsRoute.ConnectionSettings
+            AppSettingsRoute.SplitTunneling,
+            AppSettingsRoute.IpDnsFiltering -> AppSettingsRoute.ConnectionSettings
 
             else -> AppSettingsRoute.Hub
         }
@@ -228,11 +238,13 @@ internal fun AppSettingsSheet(
                     selectedMode = selectedMode,
                     proxySettings = proxySettings,
                     splitTunnelSettings = splitTunnelSettings,
+                    filterSettings = filterSettings,
                     enabled = enabled,
                     onBack = { route = AppSettingsRoute.Hub },
                     onConnectionModeClick = { route = AppSettingsRoute.ConnectionMode },
                     onProxySettingsClick = { route = AppSettingsRoute.SocksProxy },
-                    onSplitTunnelingClick = { route = AppSettingsRoute.SplitTunneling }
+                    onSplitTunnelingClick = { route = AppSettingsRoute.SplitTunneling },
+                    onIpDnsFilteringClick = { route = AppSettingsRoute.IpDnsFiltering }
                 )
 
                 AppSettingsRoute.ConnectionMode -> ConnectionModeSettingsContent(
@@ -273,6 +285,31 @@ internal fun AppSettingsSheet(
                     onAutoBypassPackagesChanged = { autoBypassPackages = it },
                     russianBypassPresetEnabled = russianBypassPresetEnabled,
                     onRussianBypassPresetEnabledChanged = { russianBypassPresetEnabled = it }
+                )
+
+                AppSettingsRoute.IpDnsFiltering -> IpDnsFilteringContent(
+                    settings = filterSettings,
+                    enabled = enabled,
+                    onBack = { route = AppSettingsRoute.ConnectionSettings },
+                    onFilterEnabledChanged = onFilterEnabledChanged,
+                    onDomainsClick = { route = AppSettingsRoute.BlockedDomainsList },
+                    onCidrsClick = { route = AppSettingsRoute.BlockedCidrsList }
+                )
+
+                AppSettingsRoute.BlockedDomainsList -> BlockedDomainsListContent(
+                    domains = filterSettings.blockedDomains,
+                    enabled = enabled,
+                    onBack = { route = AppSettingsRoute.IpDnsFiltering },
+                    onDomainAdded = onFilterDomainAdded,
+                    onDomainRemoved = onFilterDomainRemoved
+                )
+
+                AppSettingsRoute.BlockedCidrsList -> BlockedCidrsListContent(
+                    cidrs = filterSettings.blockedCidrs,
+                    enabled = enabled,
+                    onBack = { route = AppSettingsRoute.IpDnsFiltering },
+                    onCidrAdded = onFilterCidrAdded,
+                    onCidrRemoved = onFilterCidrRemoved
                 )
 
                 AppSettingsRoute.ApplicationLogs -> ApplicationLogsSettingsContent(
@@ -401,11 +438,13 @@ private fun ConnectionSettingsContent(
     selectedMode: AndroidConnectionMode,
     proxySettings: AndroidSocksProxySettings,
     splitTunnelSettings: AndroidSplitTunnelSettings,
+    filterSettings: AndroidIpDnsFilterSettings,
     enabled: Boolean,
     onBack: () -> Unit,
     onConnectionModeClick: () -> Unit,
     onProxySettingsClick: () -> Unit,
-    onSplitTunnelingClick: () -> Unit
+    onSplitTunnelingClick: () -> Unit,
+    onIpDnsFilteringClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -442,6 +481,13 @@ private fun ConnectionSettingsContent(
                 icon = Icons.Outlined.Apps,
                 enabled = enabled,
                 onClick = onSplitTunnelingClick
+            )
+            SettingsNavigationRow(
+                title = "IP / DNS Filtering",
+                value = filterSettings.settingsSummary(),
+                icon = Icons.Outlined.Shield,
+                enabled = enabled,
+                onClick = onIpDnsFilteringClick
             )
         }
     }
@@ -2187,12 +2233,278 @@ private fun Drawable.toImageBitmap(sizePx: Int): ImageBitmap {
     return bitmap.asImageBitmap()
 }
 
+@Composable
+private fun IpDnsFilteringContent(
+    settings: AndroidIpDnsFilterSettings,
+    enabled: Boolean,
+    onBack: () -> Unit,
+    onFilterEnabledChanged: (Boolean) -> Unit,
+    onDomainsClick: () -> Unit,
+    onCidrsClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 32.dp)
+    ) {
+        SettingsDetailHeader(
+            title = "IP / DNS Filtering",
+            subtitle = settings.settingsSummary(),
+            onBack = onBack
+        )
+
+        Spacer(Modifier.height(18.dp))
+
+        SettingsSwitchRow(
+            title = "Enable Filtering",
+            value = if (settings.enabled) "Active" else "Inactive",
+            icon = Icons.Outlined.Shield,
+            checked = settings.enabled,
+            enabled = enabled,
+            onCheckedChange = onFilterEnabledChanged
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        SettingsNavigationRow(
+            title = "Blocked Domains",
+            value = "${settings.blockedDomains.size} domain(s)",
+            icon = Icons.Rounded.Public,
+            enabled = enabled && settings.enabled,
+            onClick = onDomainsClick
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        SettingsNavigationRow(
+            title = "Blocked CIDRs",
+            value = "${settings.blockedCidrs.size} range(s)",
+            icon = Icons.Outlined.Shield,
+            enabled = enabled && settings.enabled,
+            onClick = onCidrsClick
+        )
+    }
+}
+
+@Composable
+private fun BlockedDomainsListContent(
+    domains: Set<String>,
+    enabled: Boolean,
+    onBack: () -> Unit,
+    onDomainAdded: (String) -> Unit,
+    onDomainRemoved: (String) -> Unit
+) {
+    var newDomain by remember { mutableStateOf("") }
+    val sortedDomains = remember(domains) { domains.sorted() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.92f)
+            .padding(horizontal = 24.dp)
+            .padding(top = 16.dp, bottom = 12.dp)
+    ) {
+        SettingsDetailHeader(
+            title = "Blocked Domains",
+            subtitle = "${domains.size} domain(s)",
+            onBack = onBack
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = newDomain,
+                onValueChange = { newDomain = it.lowercase().trim() },
+                modifier = Modifier.weight(1f),
+                enabled = enabled,
+                singleLine = true,
+                label = { Text("example.com") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done
+                )
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(
+                onClick = {
+                    if (newDomain.isNotBlank()) {
+                        onDomainAdded(newDomain)
+                        newDomain = ""
+                    }
+                },
+                enabled = enabled && newDomain.isNotBlank()
+            ) {
+                Text("Add")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (sortedDomains.isEmpty()) {
+            EmptyAppsState(
+                title = "No blocked domains",
+                subtitle = "Add domains to block DNS resolution through the tunnel."
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(
+                    items = sortedDomains,
+                    key = { it }
+                ) { domain ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = domain,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { onDomainRemoved(domain) },
+                            enabled = enabled
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockedCidrsListContent(
+    cidrs: Set<String>,
+    enabled: Boolean,
+    onBack: () -> Unit,
+    onCidrAdded: (String) -> Unit,
+    onCidrRemoved: (String) -> Unit
+) {
+    var newCidr by remember { mutableStateOf("") }
+    val sortedCidrs = remember(cidrs) { cidrs.sorted() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.92f)
+            .padding(horizontal = 24.dp)
+            .padding(top = 16.dp, bottom = 12.dp)
+    ) {
+        SettingsDetailHeader(
+            title = "Blocked CIDRs",
+            subtitle = "${cidrs.size} range(s)",
+            onBack = onBack
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = newCidr,
+                onValueChange = { newCidr = it.trim() },
+                modifier = Modifier.weight(1f),
+                enabled = enabled,
+                singleLine = true,
+                label = { Text("192.168.0.0/16") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done
+                )
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(
+                onClick = {
+                    if (newCidr.isNotBlank() && newCidr.matches(CIDR_REGEX)) {
+                        onCidrAdded(newCidr)
+                        newCidr = ""
+                    }
+                },
+                enabled = enabled && newCidr.isNotBlank() && newCidr.matches(CIDR_REGEX)
+            ) {
+                Text("Add")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (sortedCidrs.isEmpty()) {
+            EmptyAppsState(
+                title = "No blocked CIDRs",
+                subtitle = "Add IP ranges to block traffic through the tunnel."
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(
+                    items = sortedCidrs,
+                    key = { it }
+                ) { cidr ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = cidr,
+                            modifier = Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { onCidrRemoved(cidr) },
+                            enabled = enabled
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val CIDR_REGEX = Regex("""^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d{1,2}$""")
+
 private sealed class AppSettingsRoute(val depth: Int) {
     object Hub : AppSettingsRoute(0)
     object ConnectionSettings : AppSettingsRoute(1)
     object ConnectionMode : AppSettingsRoute(1)
     object SocksProxy : AppSettingsRoute(1)
     object SplitTunneling : AppSettingsRoute(1)
+    object IpDnsFiltering : AppSettingsRoute(1)
+    object BlockedDomainsList : AppSettingsRoute(2)
+    object BlockedCidrsList : AppSettingsRoute(2)
     object SubscriptionsSharing : AppSettingsRoute(1)
     object Updates : AppSettingsRoute(1)
     object ApplicationLogs : AppSettingsRoute(1)
@@ -2283,6 +2595,12 @@ private fun AndroidSplitTunnelSettings.settingsSummary(): String {
             "${appCount(bypassPackages.size)} bypassed"
         }
     }
+}
+
+private fun AndroidIpDnsFilterSettings.settingsSummary(): String {
+    if (!enabled) return "Disabled"
+    val total = blockedDomains.size + blockedCidrs.size
+    return if (total == 0) "Enabled, no rules" else "$total rules active"
 }
 
 private fun AndroidSplitTunnelSettings.packagesFor(list: AndroidSplitTunnelList): Set<String> {

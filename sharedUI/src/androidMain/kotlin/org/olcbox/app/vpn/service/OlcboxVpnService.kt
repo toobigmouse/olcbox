@@ -50,6 +50,9 @@ import org.olcbox.app.vpn.UpstreamNetworkSelector
 import org.olcbox.app.vpn.UpstreamTransport
 import org.olcbox.app.vpn.VpnStatus
 import org.olcbox.app.vpn.data.KEY_ANDROID_CONNECTION_MODE
+import org.olcbox.app.vpn.data.KEY_ANDROID_FILTER_BLOCKED_CIDRS
+import org.olcbox.app.vpn.data.KEY_ANDROID_FILTER_BLOCKED_DOMAINS
+import org.olcbox.app.vpn.data.KEY_ANDROID_FILTER_ENABLED
 import org.olcbox.app.vpn.data.KEY_ANDROID_SPLIT_TUNNEL_BYPASS_APPS
 import org.olcbox.app.vpn.data.KEY_ANDROID_SPLIT_TUNNEL_MODE
 import org.olcbox.app.vpn.data.KEY_ANDROID_SPLIT_TUNNEL_PROXY_APPS
@@ -125,6 +128,9 @@ class OlcboxVpnService : VpnService() {
     private var splitTunnelMode = AndroidSplitTunnelMode.AllApps
     private var splitTunnelProxyApps = emptySet<String>()
     private var splitTunnelBypassApps = emptySet<String>()
+    private var currentFilterEnabled = false
+    private var currentFilterBlockedDomains = emptySet<String>()
+    private var currentFilterBlockedCidrs = emptySet<String>()
     private var socksProxy: AuthenticatedSocksProxy? = null
 
     private data class StartOptions(
@@ -135,7 +141,10 @@ class OlcboxVpnService : VpnService() {
         val socksPassword: String,
         val splitTunnelMode: AndroidSplitTunnelMode,
         val splitTunnelProxyApps: Set<String>,
-        val splitTunnelBypassApps: Set<String>
+        val splitTunnelBypassApps: Set<String>,
+        val filterEnabled: Boolean,
+        val filterBlockedDomains: Set<String>,
+        val filterBlockedCidrs: Set<String>
     )
 
     private data class Tun2SocksStats(
@@ -357,7 +366,17 @@ class OlcboxVpnService : VpnService() {
             ) ?: preferences?.get(KEY_ANDROID_SPLIT_TUNNEL_PROXY_APPS).orEmpty(),
             splitTunnelBypassApps = intent.stringCollectionExtra(
                 OlcboxVpnActions.EXTRA_SPLIT_TUNNEL_BYPASS_APPS
-            ) ?: preferences?.get(KEY_ANDROID_SPLIT_TUNNEL_BYPASS_APPS).orEmpty()
+            ) ?: preferences?.get(KEY_ANDROID_SPLIT_TUNNEL_BYPASS_APPS).orEmpty(),
+            filterEnabled = intent.getBooleanExtra(
+                OlcboxVpnActions.EXTRA_FILTER_ENABLED,
+                false
+            ) || (preferences?.get(KEY_ANDROID_FILTER_ENABLED) == true),
+            filterBlockedDomains = intent.stringCollectionExtra(
+                OlcboxVpnActions.EXTRA_FILTER_BLOCKED_DOMAINS
+            ) ?: preferences?.get(KEY_ANDROID_FILTER_BLOCKED_DOMAINS).orEmpty(),
+            filterBlockedCidrs = intent.stringCollectionExtra(
+                OlcboxVpnActions.EXTRA_FILTER_BLOCKED_CIDRS
+            ) ?: preferences?.get(KEY_ANDROID_FILTER_BLOCKED_CIDRS).orEmpty()
         )
     }
 
@@ -370,6 +389,9 @@ class OlcboxVpnService : VpnService() {
         splitTunnelMode = options.splitTunnelMode
         splitTunnelProxyApps = options.splitTunnelProxyApps
         splitTunnelBypassApps = options.splitTunnelBypassApps
+        currentFilterEnabled = options.filterEnabled
+        currentFilterBlockedDomains = options.filterBlockedDomains
+        currentFilterBlockedCidrs = options.filterBlockedCidrs
     }
 
     private fun Intent.stringCollectionExtra(key: String): Set<String>? {
@@ -796,6 +818,18 @@ class OlcboxVpnService : VpnService() {
 
     private fun writeTun2socksConfig(): File {
         val file = File(filesDir, TUN2SOCKS_CONFIG_FILE_NAME)
+        val filterSection = if (currentFilterEnabled) buildString {
+            appendLine()
+            appendLine("filter:")
+            if (currentFilterBlockedDomains.isNotEmpty()) {
+                appendLine("  blocked-domains:")
+                currentFilterBlockedDomains.forEach { appendLine("    - $it") }
+            }
+            if (currentFilterBlockedCidrs.isNotEmpty()) {
+                appendLine("  blocked-cidrs:")
+                currentFilterBlockedCidrs.forEach { appendLine("    - $it") }
+            }
+        } else ""
 
         file.writeText(
             """
@@ -829,6 +863,7 @@ class OlcboxVpnService : VpnService() {
               udp-read-write-timeout: 60000
               log-file: stderr
               log-level: warn
+            $filterSection
             """.trimIndent()
         )
         return file

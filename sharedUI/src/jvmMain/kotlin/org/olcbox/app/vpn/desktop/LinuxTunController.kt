@@ -17,11 +17,13 @@ internal class LinuxTunController(
 
     suspend fun start(
         hevBinary: Path,
-        socksPort: Int = PacServer.LOCAL_SOCKS_PORT
+        socksPort: Int = PacServer.LOCAL_SOCKS_PORT,
+        filterBlockedDomains: Set<String> = emptySet(),
+        filterBlockedCidrs: Set<String> = emptySet()
     ): Process {
         val upScript = writeUpScript()
         val downScript = writeDownScript()
-        val config = writeConfig(socksPort, upScript, downScript)
+        val config = writeConfig(socksPort, upScript, downScript, filterBlockedDomains, filterBlockedCidrs)
         val process = startPrivilegedProcess(listOf(hevBinary.toString(), config.toString()))
         try {
             waitForTunReady(process)
@@ -47,14 +49,22 @@ internal class LinuxTunController(
         }
     }
 
-    private fun writeConfig(socksPort: Int, upScript: Path, downScript: Path): Path {
+    private fun writeConfig(
+        socksPort: Int,
+        upScript: Path,
+        downScript: Path,
+        filterBlockedDomains: Set<String> = emptySet(),
+        filterBlockedCidrs: Set<String> = emptySet()
+    ): Path {
         val config = DesktopPaths.appDataDir().resolve("linux-tun.yml")
         Files.writeString(
             config,
             configContent(
                 socksPort = socksPort,
                 postUpScript = upScript.toString(),
-                preDownScript = downScript.toString()
+                preDownScript = downScript.toString(),
+                filterBlockedDomains = filterBlockedDomains,
+                filterBlockedCidrs = filterBlockedCidrs
             )
         )
         return config
@@ -187,7 +197,9 @@ internal class LinuxTunController(
         fun configContent(
             socksPort: Int = PacServer.LOCAL_SOCKS_PORT,
             postUpScript: String? = null,
-            preDownScript: String? = null
+            preDownScript: String? = null,
+            filterBlockedDomains: Set<String> = emptySet(),
+            filterBlockedCidrs: Set<String> = emptySet()
         ): String {
             return buildString {
                 appendLine("tunnel:")
@@ -224,6 +236,19 @@ internal class LinuxTunController(
                 appendLine("  udp-read-write-timeout: 60000")
                 appendLine("  log-file: stderr")
                 appendLine("  log-level: warn")
+
+                if (filterBlockedDomains.isNotEmpty() || filterBlockedCidrs.isNotEmpty()) {
+                    appendLine()
+                    appendLine("filter:")
+                    if (filterBlockedDomains.isNotEmpty()) {
+                        appendLine("  blocked-domains:")
+                        filterBlockedDomains.forEach { appendLine("    - $it") }
+                    }
+                    if (filterBlockedCidrs.isNotEmpty()) {
+                        appendLine("  blocked-cidrs:")
+                        filterBlockedCidrs.forEach { appendLine("    - $it") }
+                    }
+                }
             }.trimEnd()
         }
 

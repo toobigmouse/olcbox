@@ -31,6 +31,9 @@ import org.olcbox.app.vpn.data.KEY_ANDROID_DYNAMIC_THEME
 import org.olcbox.app.vpn.data.KEY_ANDROID_SPLIT_TUNNEL_BYPASS_APPS
 import org.olcbox.app.vpn.data.KEY_ANDROID_SPLIT_TUNNEL_MODE
 import org.olcbox.app.vpn.data.KEY_ANDROID_SPLIT_TUNNEL_PROXY_APPS
+import org.olcbox.app.vpn.data.KEY_ANDROID_FILTER_BLOCKED_CIDRS
+import org.olcbox.app.vpn.data.KEY_ANDROID_FILTER_BLOCKED_DOMAINS
+import org.olcbox.app.vpn.data.KEY_ANDROID_FILTER_ENABLED
 import org.olcbox.app.vpn.data.KEY_ANDROID_SOCKS_HOST
 import org.olcbox.app.vpn.data.KEY_ANDROID_SOCKS_PASSWORD
 import org.olcbox.app.vpn.data.KEY_ANDROID_SOCKS_PORT
@@ -48,6 +51,7 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
     private val _proxySettings = MutableStateFlow(AndroidSocksProxySettings())
     private val _splitTunnelSettings = MutableStateFlow(AndroidSplitTunnelSettings())
     private val _dynamicThemeEnabled = MutableStateFlow(true)
+    private val _filterSettings = MutableStateFlow(AndroidIpDnsFilterSettings())
     private val _installedApps = MutableStateFlow<List<AndroidInstalledApp>>(emptyList())
     private val deviceIdentityProvider = PersistentDeviceIdentityProvider(
         LocationsDataSourceImpl(appContext)
@@ -60,6 +64,7 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
     val proxySettings: StateFlow<AndroidSocksProxySettings> = _proxySettings.asStateFlow()
     val splitTunnelSettings: StateFlow<AndroidSplitTunnelSettings> = _splitTunnelSettings.asStateFlow()
     val dynamicThemeEnabled: StateFlow<Boolean> = _dynamicThemeEnabled.asStateFlow()
+    val filterSettings: StateFlow<AndroidIpDnsFilterSettings> = _filterSettings.asStateFlow()
     val installedApps: StateFlow<List<AndroidInstalledApp>> = _installedApps.asStateFlow()
 
     init {
@@ -85,10 +90,16 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
                         proxyPackages = preferences[KEY_ANDROID_SPLIT_TUNNEL_PROXY_APPS].orEmpty(),
                         bypassPackages = preferences[KEY_ANDROID_SPLIT_TUNNEL_BYPASS_APPS].orEmpty()
                     )
+                    val filter = AndroidIpDnsFilterSettings(
+                        enabled = preferences[KEY_ANDROID_FILTER_ENABLED] == true,
+                        blockedDomains = preferences[KEY_ANDROID_FILTER_BLOCKED_DOMAINS].orEmpty(),
+                        blockedCidrs = preferences[KEY_ANDROID_FILTER_BLOCKED_CIDRS].orEmpty()
+                    )
                     AndroidAppPreferences(
                         mode = mode,
                         proxy = proxy,
                         splitTunnel = splitTunnel,
+                        filter = filter,
                         dynamicThemeEnabled = preferences[KEY_ANDROID_DYNAMIC_THEME] != false
                     )
                 }
@@ -96,6 +107,7 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
                     _connectionMode.value = settings.mode
                     _proxySettings.value = settings.proxy
                     _splitTunnelSettings.value = settings.splitTunnel
+                    _filterSettings.value = settings.filter
                     _dynamicThemeEnabled.value = settings.dynamicThemeEnabled
                 }
         }
@@ -167,6 +179,106 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
         updateProxyPassword(generateProxyPassword())
     }
 
+    fun setFilterEnabled(enabled: Boolean) {
+        _filterSettings.value = _filterSettings.value.copy(enabled = enabled)
+        scope.launch {
+            appContext.vpnPrefDataStore.edit { preferences ->
+                preferences[KEY_ANDROID_FILTER_ENABLED] = enabled
+            }
+        }
+    }
+
+    fun addBlockedDomain(domain: String) {
+        val trimmed = domain.trim().lowercase()
+        if (trimmed.isBlank()) return
+        val current = _filterSettings.value
+        if (trimmed in current.blockedDomains) return
+        val next = current.copy(blockedDomains = current.blockedDomains + trimmed)
+        _filterSettings.value = next
+        scope.launch {
+            appContext.vpnPrefDataStore.edit { preferences ->
+                preferences[KEY_ANDROID_FILTER_BLOCKED_DOMAINS] = next.blockedDomains
+            }
+        }
+    }
+
+    fun removeBlockedDomain(domain: String) {
+        val current = _filterSettings.value
+        val next = current.copy(blockedDomains = current.blockedDomains - domain)
+        _filterSettings.value = next
+        scope.launch {
+            appContext.vpnPrefDataStore.edit { preferences ->
+                preferences[KEY_ANDROID_FILTER_BLOCKED_DOMAINS] = next.blockedDomains
+            }
+        }
+    }
+
+    fun addBlockedCidr(cidr: String) {
+        val trimmed = cidr.trim()
+        if (trimmed.isBlank()) return
+        val current = _filterSettings.value
+        if (trimmed in current.blockedCidrs) return
+        val next = current.copy(blockedCidrs = current.blockedCidrs + trimmed)
+        _filterSettings.value = next
+        scope.launch {
+            appContext.vpnPrefDataStore.edit { preferences ->
+                preferences[KEY_ANDROID_FILTER_BLOCKED_CIDRS] = next.blockedCidrs
+            }
+        }
+    }
+
+    fun removeBlockedCidr(cidr: String) {
+        val current = _filterSettings.value
+        val next = current.copy(blockedCidrs = current.blockedCidrs - cidr)
+        _filterSettings.value = next
+        scope.launch {
+            appContext.vpnPrefDataStore.edit { preferences ->
+                preferences[KEY_ANDROID_FILTER_BLOCKED_CIDRS] = next.blockedCidrs
+            }
+        }
+    }
+
+    fun importFilterJson(json: String) {
+        try {
+            val obj = kotlinx.serialization.json.Json.parseToJsonElement(json)
+                as? kotlinx.serialization.json.JsonObject ?: return
+            val domains = (obj["blockedDomains"] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                ?.toSet() ?: emptySet()
+            val cidrs = (obj["blockedCidrs"] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                ?.toSet() ?: emptySet()
+            val enabled = (obj["enabled"] as? kotlinx.serialization.json.JsonPrimitive)
+                ?.content?.toBooleanStrictOrNull() ?: false
+
+            val next = AndroidIpDnsFilterSettings(
+                enabled = enabled,
+                blockedDomains = domains,
+                blockedCidrs = cidrs
+            )
+            _filterSettings.value = next
+            scope.launch {
+                appContext.vpnPrefDataStore.edit { preferences ->
+                    preferences[KEY_ANDROID_FILTER_ENABLED] = enabled
+                    preferences[KEY_ANDROID_FILTER_BLOCKED_DOMAINS] = domains
+                    preferences[KEY_ANDROID_FILTER_BLOCKED_CIDRS] = cidrs
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun exportFilterJson(): String {
+        val s = _filterSettings.value
+        return buildString {
+            append("{")
+            append("\"enabled\":${s.enabled},")
+            append("\"blockedDomains\":[${s.blockedDomains.joinToString(",") { "\"$it\"" }}],")
+            append("\"blockedCidrs\":[${s.blockedCidrs.joinToString(",") { "\"$it\"" }}]")
+            append("}")
+        }
+    }
+
     fun refreshInstalledApps() {
         scope.launch {
             _installedApps.value = loadInstalledApps()
@@ -229,7 +341,16 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
             )
             putStringArrayListExtra(
                 OlcboxVpnActions.EXTRA_SPLIT_TUNNEL_BYPASS_APPS,
-                ArrayList(_splitTunnelSettings.value.bypassPackages)
+                ArrayList(_splitTunnelSettings.value.bypassApps)
+            )
+            putExtra(OlcboxVpnActions.EXTRA_FILTER_ENABLED, _filterSettings.value.enabled)
+            putStringArrayListExtra(
+                OlcboxVpnActions.EXTRA_FILTER_BLOCKED_DOMAINS,
+                ArrayList(_filterSettings.value.blockedDomains)
+            )
+            putStringArrayListExtra(
+                OlcboxVpnActions.EXTRA_FILTER_BLOCKED_CIDRS,
+                ArrayList(_filterSettings.value.blockedCidrs)
             )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -375,6 +496,7 @@ class AndroidVpnManager(private val context: Context) : VpnManager {
         val mode: AndroidConnectionMode,
         val proxy: AndroidSocksProxySettings,
         val splitTunnel: AndroidSplitTunnelSettings,
+        val filter: AndroidIpDnsFilterSettings,
         val dynamicThemeEnabled: Boolean
     )
 

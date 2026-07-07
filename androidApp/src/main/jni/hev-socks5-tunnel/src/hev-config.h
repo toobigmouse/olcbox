@@ -60,4 +60,7 @@ const char *hev_config_get_misc_pid_file (void);
 const char *hev_config_get_misc_log_file (void);
 int hev_config_get_misc_log_level (void);
 
+const char **hev_config_get_filter_blocked_domains (int *count);
+const char **hev_config_get_filter_blocked_cidrs (int *count);
+
 #endif /* __HEV_CONFIG_H__ */

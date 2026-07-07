@@ -75,6 +75,7 @@ fun AndroidMainScreen(
     val connectionMode by vpnManager.connectionMode.collectAsState()
     val proxySettings by vpnManager.proxySettings.collectAsState()
     val splitTunnelSettings by vpnManager.splitTunnelSettings.collectAsState()
+    val filterSettings by vpnManager.filterSettings.collectAsState()
     val dynamicThemeEnabled by vpnManager.dynamicThemeEnabled.collectAsState()
     val installedApps by vpnManager.installedApps.collectAsState()
     val homeState by viewModel.state.collectAsState()
@@ -407,6 +408,7 @@ fun AndroidMainScreen(
             selectedMode = connectionMode,
             proxySettings = proxySettings,
             splitTunnelSettings = splitTunnelSettings,
+            filterSettings = filterSettings,
             installedApps = installedApps,
             logs = logs,
             dynamicThemeEnabled = dynamicThemeEnabled,
@@ -502,6 +504,36 @@ fun AndroidMainScreen(
             onSplitTunnelAppsSelected = { list: AndroidSplitTunnelList, packages: Set<String> ->
                 vpnManager.setSplitTunnelApps(list, packages)
                 markSplitTunnelChanged()
+            },
+            onFilterEnabledChanged = { enabled ->
+                vpnManager.setFilterEnabled(enabled)
+                if (homeState.isVpnConnected) {
+                    viewModel.restartVpnIfRunning()
+                }
+            },
+            onFilterDomainAdded = { domain ->
+                vpnManager.addBlockedDomain(domain)
+                if (homeState.isVpnConnected) {
+                    viewModel.restartVpnIfRunning()
+                }
+            },
+            onFilterDomainRemoved = { domain ->
+                vpnManager.removeBlockedDomain(domain)
+                if (homeState.isVpnConnected) {
+                    viewModel.restartVpnIfRunning()
+                }
+            },
+            onFilterCidrAdded = { cidr ->
+                vpnManager.addBlockedCidr(cidr)
+                if (homeState.isVpnConnected) {
+                    viewModel.restartVpnIfRunning()
+                }
+            },
+            onFilterCidrRemoved = { cidr ->
+                vpnManager.removeBlockedCidr(cidr)
+                if (homeState.isVpnConnected) {
+                    viewModel.restartVpnIfRunning()
+                }
             }
         )
     }

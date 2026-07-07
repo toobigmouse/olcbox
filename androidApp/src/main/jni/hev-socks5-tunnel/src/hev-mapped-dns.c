@@ -18,6 +18,7 @@
 #include "hev-logger.h"
 
 #include "hev-mapped-dns.h"
+#include "hev-filter.h"
 
 static HevMappedDNS *singleton;
 
@@ -218,8 +219,14 @@ hev_mapped_dns_handle (HevMappedDNS *self, void *req, int qlen, void *res,
 
         if ((read_u16 (&rb[off + 0]) == 1) && (read_u16 (&rb[off + 2]) == 1)) {
             int idx;
+            const char *domain = (const char *)&rb[ipo[ipn] + 1];
 
-            idx = hev_mapped_dns_find (self, (char *)&rb[ipo[ipn] + 1]);
+            if (hev_filter_check_domain (domain)) {
+                off += 4;
+                continue;
+            }
+
+            idx = hev_mapped_dns_find (self, domain);
             if (idx >= 0) {
                 ips[ipn] = self->net | idx;
                 ipn++;
